@@ -73,7 +73,14 @@ final class LineNumberRulerView: NSRulerView {
                 fragment = lm.extraLineFragmentRect
                 if fragment.height == 0 { break }
             } else {
-                fragment = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: start), effectiveRange: nil)
+                let gi = lm.glyphIndexForCharacter(at: start)
+                if lm.propertyForGlyph(at: gi) == .null {
+                    // 경로가 숨겨진 이미지 줄: 글자가 없으니 이미지가 있는 줄 끝 조각 위치에 번호를 쓴다
+                    let lineEnd = (line + 1 < index.lineCount ? index.starts[line + 1] : length) - 1
+                    fragment = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: max(start, lineEnd)), effectiveRange: nil)
+                } else {
+                    fragment = lm.lineFragmentRect(forGlyphAt: gi, effectiveRange: nil)
+                }
             }
             let y = convert(NSPoint(x: 0, y: fragment.minY + origin.y), from: tv).y
             if y > rect.maxY { break }

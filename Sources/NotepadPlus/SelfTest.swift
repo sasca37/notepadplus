@@ -205,11 +205,31 @@ enum SelfTest {
         ilm.ensureLayout(for: idoc.textContainer)
         let ifrag = ilm.lineFragmentRect(forGlyphAt: ilm.glyphIndexForCharacter(at: ilinks.first?.range.location ?? 0),
                                          effectiveRange: nil)
-        check(ifrag.height >= ilm.fixedLineHeight + 120, "링크 줄 아래 이미지 높이만큼 공간", "\(ifrag.height)")
+        let linkStart = ilinks.first?.range.location ?? 0
+        let linkEnd = NSMaxRange(ilinks.first?.range ?? NSRange(location: 0, length: 0))
+        let collapsed = ilm.lineFragmentRect(forGlyphAt: ilm.glyphIndexForCharacter(at: linkEnd), effectiveRange: nil)
+        check(collapsed.height >= 120 && collapsed.height < ilm.fixedLineHeight + 120, "커서 없는 링크 줄은 접고 이미지만", "\(collapsed.height)")
+        check(ilm.propertyForGlyph(at: ilm.glyphIndexForCharacter(at: linkStart + 4)) == .null, "커서 없으면 경로 글자 숨김")
+        idoc.select(NSRange(location: linkStart + 3, length: 0))
+        ilm.ensureLayout(for: idoc.textContainer)
+        let revealed = ilm.lineFragmentRect(forGlyphAt: ilm.glyphIndexForCharacter(at: linkStart), effectiveRange: nil)
+        check(ilm.propertyForGlyph(at: ilm.glyphIndexForCharacter(at: linkStart + 4)) != .null
+              && revealed.height >= ilm.fixedLineHeight + 120, "커서가 그 줄에 오면 경로 표시", "\(revealed.height)")
+        let caretRect = idoc.textView.firstRect(forCharacterRange: NSRange(location: linkStart + 3, length: 0), actualRange: nil)
+        check(caretRect.height <= ilm.fixedLineHeight + 0.5, "이미지 줄의 입력기 위치는 글자 높이", "\(caretRect)")
+        idoc.select(NSRange(location: idoc.length, length: 0))
+        ilm.ensureLayout(for: idoc.textContainer)
+        check(ilm.propertyForGlyph(at: ilm.glyphIndexForCharacter(at: linkStart + 4)) == .null, "커서가 떠나면 다시 숨김")
         let nextFrag = ilm.lineFragmentRect(forGlyphAt: ilm.glyphIndexForCharacter(at: idoc.length - 1), effectiveRange: nil)
         check(nextFrag.height == ilm.fixedLineHeight, "다른 줄 높이는 그대로", "\(nextFrag.height)")
         let hit = ilm.inlineImage(at: NSPoint(x: ifrag.minX + 40, y: ifrag.minY + ilm.fixedLineHeight + 30))
         check(hit?.image != nil, "이미지 위치 찾기 (더블클릭으로 열기)")
+        // 줄바꿈 없는 마지막 줄의 링크는 숨기지 않는다 (이미지를 붙일 줄바꿈 글자가 없어서)
+        let tailDoc = restored.makeDocument(text: "글\n\(ImageLinks.markdown(path: ipath))")
+        tailDoc.select(NSRange(location: 0, length: 0))
+        let tailPara = tailDoc.nsString.paragraphRange(for: NSRange(location: tailDoc.length - 1, length: 0))
+        check(tailDoc.layoutManager.hiddenLinkRanges(inParagraph: tailPara).isEmpty, "마지막 줄(줄바꿈 없음) 링크는 그대로 표시")
+
         idoc.undoManager.undo()
         check(idoc.textStorage.string == "위\n아래", "이미지 붙여넣기 되돌리기", idoc.textStorage.string)
         idoc.undoManager.redo()
@@ -223,7 +243,7 @@ enum SelfTest {
         check(savedText == "위\n![](\(savedLink))\n아래", "파일에는 텍스트(링크)만 저장", savedText)
         ilm.ensureLayout(for: idoc.textContainer)
         let afterSave = ilm.lineFragmentRect(forGlyphAt: ilm.glyphIndexForCharacter(at: 3), effectiveRange: nil)
-        check(afterSave.height >= ilm.fixedLineHeight + 120, "저장 후에도 이미지 표시", "\(afterSave.height)")
+        check(afterSave.height >= 120, "저장 후에도 이미지 표시", "\(afterSave.height)")
 
         // 이미지 줄 바로 다음 줄에서 한글 조합 (조합 중에도 이미지 공간 유지)
         let afterImage = (idoc.nsString.range(of: "\n아래")).location + 1
@@ -232,17 +252,15 @@ enum SelfTest {
         ilm.ensureLayout(for: idoc.textContainer)
         let duringCompose = ilm.lineFragmentRect(forGlyphAt: ilm.glyphIndexForCharacter(at: 3), effectiveRange: nil)
         idoc.textView.insertText("한", replacementRange: none)
-        check(idoc.textStorage.string.hasSuffix(")\n한아래") && duringCompose.height >= ilm.fixedLineHeight + 120,
+        check(idoc.textStorage.string.hasSuffix(")\n한아래") && duringCompose.height >= 120,
               "이미지 아래 줄에서 한글 조합", idoc.textStorage.string)
-        let caretRect = idoc.textView.firstRect(forCharacterRange: NSRange(location: 3, length: 0), actualRange: nil)
-        check(caretRect.height <= ilm.fixedLineHeight + 0.5, "이미지 줄의 입력기 위치는 글자 높이", "\(caretRect)")
 
         print(failures == 0 ? "\n모든 점검 통과" : "\n실패 \(failures)개")
         return failures == 0 ? 0 : 1
     }
 
     /// 개발용 화면 확인: 파일을 화면 밖 창에 열고 창 내용을 PNG로 저장한다.
-    static func render(file: URL, to output: URL) -> Int32 {
+    static func render(file: URL, to output: URL, caret: Int? = nil) -> Int32 {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("notepadplus-render-\(UUID().uuidString)")
@@ -251,8 +269,8 @@ enum SelfTest {
         c.restoreSession()
         c.window?.setFrame(NSRect(x: -5000, y: -5000, width: 1000, height: 760), display: false)
         c.open(urls: [file])
-        if let doc = c.activeDocument, let link = ImageLinks.links(in: doc.nsString).first {
-            doc.select(NSRange(location: NSMaxRange(link.range), length: 0))
+        if let doc = c.activeDocument {
+            doc.select(NSRange(location: min(caret ?? doc.length, doc.length), length: 0))
         }
         pump(0.8)
         guard let view = c.window?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return 1 }

@@ -39,11 +39,98 @@ final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         lineFragmentRect.pointee.size.height = fixedLineHeight
         lineFragmentUsedRect.pointee.size.height = fixedLineHeight
         baselineOffset.pointee = fixedBaseline
-        // 이미지 링크가 있는 줄은 마지막 줄 조각 아래에 이미지 높이만큼 빈칸을 둔다 (글자 영역 높이는 그대로)
-        if let image = inlineImage(endingAt: glyphRange) {
-            lineFragmentRect.pointee.size.height += image.size.height + 2 * Self.imageGap
+        // 이미지 링크가 있는 줄은 마지막 줄 조각 아래에 이미지 높이만큼 빈칸을 둔다 (글자 영역 높이는 그대로).
+        // 링크만 있는 줄에 커서가 없으면 글자 줄은 접고 이미지만 보인다.
+        if let (image, para) = inlineImageAndParagraph(endingAt: glyphRange) {
+            let textHeight = textLineHeight(forImageParagraph: para)
+            let total = textHeight + image.size.height + 2 * Self.imageGap
+            lineFragmentRect.pointee.size.height = total
+            lineFragmentUsedRect.pointee.size.height = textHeight > 0 ? textHeight : total
+            baselineOffset.pointee = min(fixedBaseline, total)
         }
         return true
+    }
+
+    // MARK: - 이미지 링크 글자 숨기기 (커서가 그 줄에 있을 때만 보임)
+
+    /// 커서(선택)가 있는 문단. 이 문단의 이미지 링크는 글자로 보여 준다.
+    private(set) var revealedParagraph: NSRange?
+
+    /// 선택이 바뀌면 호출. 커서가 들어오고 나간 이미지 줄만 다시 그린다.
+    func updateRevealedParagraph(selection: NSRange) {
+        guard let storage = textStorage else { return }
+        let s = storage.mutableString
+        let sel = NSRange(location: min(selection.location, s.length), length: min(selection.length, s.length - min(selection.location, s.length)))
+        let para = s.paragraphRange(for: sel)
+        let old = revealedParagraph
+        guard old != para else { return }
+        revealedParagraph = para
+        for r in [old, para].compactMap({ $0 }) {
+            let clamped = NSIntersectionRange(r, NSRange(location: 0, length: s.length))
+            guard clamped.length > 0, s.range(of: "![", options: .literal, range: clamped).location != NSNotFound else { continue }
+            let full = s.paragraphRange(for: clamped)
+            invalidateGlyphs(forCharacterRange: full, changeInLength: 0, actualCharacterRange: nil)
+            invalidateLayout(forCharacterRange: full, actualCharacterRange: nil)
+            for view in textContainers.compactMap(\.textView) { view.needsDisplay = true }
+        }
+    }
+
+    private func isRevealed(_ para: NSRange) -> Bool {
+        guard let r = revealedParagraph else { return false }
+        return NSIntersectionRange(para, r).length > 0 || (r.length == 0 && r.location == para.location)
+    }
+
+    /// 화면에서 숨기는 링크 글자 범위
+    func hiddenLinkRanges(inParagraph para: NSRange) -> [NSRange] {
+        guard showImages, !isRevealed(para), para.length <= ImageLinks.maxScanLength, let storage = textStorage else { return [] }
+        let s = storage.mutableString
+        // 줄바꿈이 없는 마지막 줄은 이미지를 붙일 글자가 남지 않으므로 숨기지 않는다
+        guard NSMaxRange(para) <= s.length, para.length > 0, s.character(at: NSMaxRange(para) - 1) == 10 else { return [] }
+        return ImageLinks.links(in: s, range: para).map(\.range)
+    }
+
+    /// 이미지 줄의 글자 줄 높이: 링크 말고 다른 글자가 없고 커서도 없으면 0 (접음)
+    func textLineHeight(forImageParagraph para: NSRange) -> CGFloat {
+        guard let storage = textStorage else { return fixedLineHeight }
+        let hidden = hiddenLinkRanges(inParagraph: para)
+        guard !hidden.isEmpty else { return fixedLineHeight }
+        let s = storage.mutableString
+        var rest = s.substring(with: para) as NSString
+        for r in hidden.reversed() {
+            rest = rest.replacingCharacters(in: NSRange(location: r.location - para.location, length: r.length), with: "") as NSString
+        }
+        return (rest as String).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0 : fixedLineHeight
+    }
+
+    func layoutManager(_ layoutManager: NSLayoutManager,
+                       shouldGenerateGlyphs glyphs: UnsafePointer<CGGlyph>,
+                       properties props: UnsafePointer<NSLayoutManager.GlyphProperty>,
+                       characterIndexes charIndexes: UnsafePointer<Int>,
+                       font aFont: NSFont,
+                       forGlyphRange glyphRange: NSRange) -> Int {
+        guard showImages, glyphRange.length > 0, let storage = textStorage else { return 0 }
+        let s = storage.mutableString
+        let first = charIndexes[0]
+        let last = charIndexes[glyphRange.length - 1]
+        guard first <= last, last < s.length else { return 0 }
+        let span = s.paragraphRange(for: NSRange(location: first, length: last - first + 1))
+        guard s.range(of: "![", options: .literal, range: span).location != NSNotFound else { return 0 }
+        var hidden: [NSRange] = []
+        s.enumerateSubstrings(in: span, options: [.byParagraphs, .substringNotRequired]) { _, _, enclosing, _ in
+            hidden += self.hiddenLinkRanges(inParagraph: enclosing)
+        }
+        guard !hidden.isEmpty else { return 0 }
+        var newProps = Array(UnsafeBufferPointer(start: props, count: glyphRange.length))
+        var changed = false
+        for i in 0..<glyphRange.length where hidden.contains(where: { NSLocationInRange(charIndexes[i], $0) }) {
+            newProps[i] = .null
+            changed = true
+        }
+        guard changed else { return 0 }
+        newProps.withUnsafeBufferPointer { buffer in
+            setGlyphs(glyphs, properties: buffer.baseAddress!, characterIndexes: charIndexes, font: aFont, forGlyphRange: glyphRange)
+        }
+        return glyphRange.length
     }
 
     // MARK: - 줄 아래 이미지 (텍스트 저장소는 그대로, 화면에만 그림)
@@ -71,14 +158,15 @@ final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         return InlineImage(path: link.path, url: url, image: image, size: size)
     }
 
-    /// 문단의 마지막 줄 조각이면 그 문단의 이미지
-    private func inlineImage(endingAt glyphRange: NSRange) -> InlineImage? {
+    /// 문단의 마지막 줄 조각이면 그 문단의 이미지와 문단 범위
+    private func inlineImageAndParagraph(endingAt glyphRange: NSRange) -> (InlineImage, NSRange)? {
         guard showImages, let storage = textStorage, glyphRange.length > 0 else { return nil }
         let s = storage.mutableString
         let chars = characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
         let end = NSMaxRange(chars)
         guard chars.length > 0, end <= s.length, end == s.length || s.character(at: end - 1) == 10 else { return nil }
-        return inlineImage(forParagraph: s.paragraphRange(for: NSRange(location: chars.location, length: 0)))
+        let para = s.paragraphRange(for: NSRange(location: chars.location, length: 0))
+        return inlineImage(forParagraph: para).map { ($0, para) }
     }
 
     private func displaySize(_ s: NSSize) -> NSSize {
@@ -91,9 +179,10 @@ final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     }
 
     /// 줄 조각 안에서 이미지가 그려지는 위치 (텍스트 컨테이너 좌표)
-    private func imageFrame(lineRect: NSRect, image: InlineImage) -> NSRect {
+    private func imageFrame(lineRect: NSRect, image: InlineImage, paragraph: NSRange) -> NSRect {
         let padding = textContainers.first?.lineFragmentPadding ?? 0
-        return NSRect(x: lineRect.minX + padding, y: lineRect.minY + fixedLineHeight + Self.imageGap,
+        let top = lineRect.minY + textLineHeight(forImageParagraph: paragraph) + Self.imageGap
+        return NSRect(x: lineRect.minX + padding, y: top,
                       width: image.size.width, height: image.size.height)
     }
 
@@ -101,12 +190,9 @@ final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         guard let storage = textStorage else { return }
         let s = storage.mutableString
         enumerateLineFragments(forGlyphRange: glyphs) { rect, _, _, glyphRange, _ in
-            guard rect.height > self.fixedLineHeight + 1 else { return }
-            let chars = self.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
-            guard chars.location < s.length,
-                  let image = self.inlineImage(forParagraph: s.paragraphRange(for: NSRange(location: chars.location, length: 0)))
-            else { return }
-            let frame = self.imageFrame(lineRect: rect, image: image).offsetBy(dx: origin.x, dy: origin.y)
+            guard let (image, para) = self.inlineImageAndParagraph(endingAt: glyphRange) else { return }
+            _ = s
+            let frame = self.imageFrame(lineRect: rect, image: image, paragraph: para).offsetBy(dx: origin.x, dy: origin.y)
             if let img = image.image {
                 img.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
                          hints: [.interpolation: NSImageInterpolation.high.rawValue])
@@ -130,10 +216,18 @@ final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         let gi = glyphIndex(for: point, in: container)
         var glyphRange = NSRange(location: 0, length: 0)
         let rect = lineFragmentRect(forGlyphAt: gi, effectiveRange: &glyphRange)
-        guard rect.height > fixedLineHeight + 1, point.y > rect.minY + fixedLineHeight,
-              let image = inlineImage(endingAt: glyphRange),
-              imageFrame(lineRect: rect, image: image).contains(point) else { return nil }
+        guard rect.contains(point), let (image, para) = inlineImageAndParagraph(endingAt: glyphRange),
+              imageFrame(lineRect: rect, image: image, paragraph: para).contains(point) else { return nil }
         return image
+    }
+
+    /// 텍스트 컨테이너 좌표의 점이 이미지 위면 그 이미지 링크 줄의 범위 (클릭하면 커서를 그 줄로)
+    func inlineImageParagraph(at point: NSPoint) -> NSRange? {
+        guard inlineImage(at: point) != nil, let container = textContainers.first else { return nil }
+        let gi = glyphIndex(for: point, in: container)
+        var glyphRange = NSRange(location: 0, length: 0)
+        _ = lineFragmentRect(forGlyphAt: gi, effectiveRange: &glyphRange)
+        return inlineImageAndParagraph(endingAt: glyphRange)?.1
     }
 
     /// 이미지 링크가 있는 줄들의 레이아웃을 다시 계산 (설정 변경, 문서 위치 변경 시)
@@ -287,6 +381,7 @@ final class EditorTextView: NSTextView {
 
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting stillSelectingFlag: Bool) {
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelectingFlag)
+        revealImageLinkAtSelection()
         guard highlightCurrentLine, let doc = editorDocument else { return }
         let sel = selectedRange()
         let line = sel.length == 0 ? doc.lineIndex.lineNumber(at: sel.location) : -2
@@ -429,14 +524,40 @@ final class EditorTextView: NSTextView {
         setSelectedRange(NSRange(location: min(sel.location, storage.length), length: 0))
     }
 
-    // 줄 아래 이미지를 더블클릭하면 미리보기 앱으로 연다
+    /// 커서가 있는 줄의 이미지 링크만 글자로 보이게 한다.
+    /// 편집 처리 도중(텍스트 저장소 수정 중)에는 레이아웃을 건드리지 않고 다음 차례로 미룬다.
+    private func revealImageLinkAtSelection() {
+        guard let lm = layoutManager as? EditorLayoutManager, let storage = textStorage else { return }
+        if storage.editedMask.isEmpty {
+            lm.updateRevealedParagraph(selection: selectedRange())
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                lm.updateRevealedParagraph(selection: self.selectedRange())
+            }
+        }
+    }
+
+    private var lastClickedImage: URL?
+
+    // 이미지를 클릭하면 커서가 그 링크 줄로 가서 경로가 보이고, 더블클릭하면 미리보기 앱으로 연다
     override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2, let lm = layoutManager as? EditorLayoutManager {
+        if let lm = layoutManager as? EditorLayoutManager {
             var p = convert(event.locationInWindow, from: nil)
             p.x -= textContainerOrigin.x
             p.y -= textContainerOrigin.y
-            if let image = lm.inlineImage(at: p) {
-                if let url = image.url, FileManager.default.fileExists(atPath: url.path) {
+            if event.clickCount == 1, let image = lm.inlineImage(at: p), let para = lm.inlineImageParagraph(at: p) {
+                lastClickedImage = image.url
+                var end = NSMaxRange(para)
+                if end > para.location, nsString.character(at: end - 1) == 10 { end -= 1 }
+                window?.makeFirstResponder(self)
+                setSelectedRange(NSRange(location: end, length: 0))
+                return
+            }
+            // 첫 클릭으로 경로 줄이 나타나 이미지가 아래로 밀려도 더블클릭은 그 이미지를 연다
+            if event.clickCount == 2, let url = lastClickedImage ?? lm.inlineImage(at: p)?.url {
+                lastClickedImage = nil
+                if FileManager.default.fileExists(atPath: url.path) {
                     NSWorkspace.shared.open(url)
                 } else {
                     NSSound.beep()
@@ -444,6 +565,7 @@ final class EditorTextView: NSTextView {
                 return
             }
         }
+        lastClickedImage = nil
         super.mouseDown(with: event)
     }
 
