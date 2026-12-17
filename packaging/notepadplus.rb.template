@@ -17,10 +17,10 @@ cask "notepadplus" do
   app "NotepadPlus.app"
 
   # 애플 공증(유료 개발자 계정)을 받지 않은 앱이라, 내려받은 표시(격리 속성)를 지워야 첫 실행 때 막히지 않는다.
-  postflight do
-    system_command "/usr/bin/xattr",
-                   args: ["-dr", "com.apple.quarantine", "#{appdir}/NotepadPlus.app"],
-                   sudo: false
+  postflight_steps do
+    run "/usr/bin/xattr",
+        args:         ["-dr", "com.apple.quarantine", "{{appdir}}/NotepadPlus.app"],
+        must_succeed: false
   end
 
   zap trash: [
