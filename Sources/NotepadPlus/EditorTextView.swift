@@ -66,13 +66,27 @@ final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         guard old != para else { return }
         revealedParagraph = para
         for r in [old, para].compactMap({ $0 }) {
-            let clamped = NSIntersectionRange(r, NSRange(location: 0, length: s.length))
-            guard clamped.length > 0, s.range(of: "![", options: .literal, range: clamped).location != NSNotFound else { continue }
-            let full = s.paragraphRange(for: clamped)
+            // 범위는 편집으로 어긋났을 수 있으니 항상 줄 단위로 다시 잡는다
+            let loc = min(r.location, s.length)
+            let full = s.paragraphRange(for: NSRange(location: loc, length: min(r.length, s.length - loc)))
+            guard full.length > 0, s.range(of: "![", options: .literal, range: full).location != NSNotFound else { continue }
             invalidateGlyphs(forCharacterRange: full, changeInLength: 0, actualCharacterRange: nil)
             invalidateLayout(forCharacterRange: full, actualCharacterRange: nil)
             for view in textContainers.compactMap(\.textView) { view.needsDisplay = true }
         }
+    }
+
+    /// 글자가 바뀌면 바뀐 줄을 "커서가 있는 줄"로 본다. 편집 직후 선택이 옮겨질 때
+    /// 이 줄과 새 커서 줄을 비교해서 다시 그리므로, 편집 전 범위가 남아 숨김이 어긋나는 일이 없다.
+    override func processEditing(for textStorage: NSTextStorage, edited editMask: NSTextStorageEditActions,
+                                 range newCharRange: NSRange, changeInLength delta: Int, invalidatedRange invalidatedCharRange: NSRange) {
+        if editMask.contains(.editedCharacters) {
+            let s = textStorage.mutableString
+            let loc = min(newCharRange.location, s.length)
+            revealedParagraph = s.paragraphRange(for: NSRange(location: loc, length: min(newCharRange.length, s.length - loc)))
+        }
+        super.processEditing(for: textStorage, edited: editMask, range: newCharRange,
+                             changeInLength: delta, invalidatedRange: invalidatedCharRange)
     }
 
     private func isRevealed(_ para: NSRange) -> Bool {

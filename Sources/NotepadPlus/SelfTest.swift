@@ -224,6 +224,43 @@ enum SelfTest {
         check(nextFrag.height == ilm.fixedLineHeight, "다른 줄 높이는 그대로", "\(nextFrag.height)")
         let hit = ilm.inlineImage(at: NSPoint(x: ifrag.minX + 40, y: ifrag.minY + ilm.fixedLineHeight + 30))
         check(hit?.image != nil, "이미지 위치 찾기 (더블클릭으로 열기)")
+        // 빈 마지막 줄에 붙여넣어도 경로가 남지 않아야 한다 (이전에 겹쳐 보이던 문제)
+        restored.newDocument(nil)
+        let endDoc = restored.activeDocument!
+        endDoc.setText("메모\n")
+        endDoc.select(NSRange(location: endDoc.length, length: 0))
+        let pb2 = NSPasteboard(name: NSPasteboard.Name("notepadplus-selftest-\(UUID().uuidString)"))
+        pb2.clearContents()
+        pb2.writeObjects([picture])
+        _ = endDoc.textView.readSelection(from: pb2, type: .tiff)
+        pb2.releaseGlobally()
+        pump(0.05)
+        let elm = endDoc.layoutManager
+        elm.ensureLayout(for: endDoc.textContainer)
+        let eLink = ImageLinks.links(in: endDoc.nsString).first?.range ?? NSRange(location: 0, length: 0)
+        let hiddenGlyphs = (eLink.location..<NSMaxRange(eLink)).allSatisfy {
+            elm.propertyForGlyph(at: elm.glyphIndexForCharacter(at: $0)) == .null
+        }
+        check(eLink.length > 0 && hiddenGlyphs, "빈 마지막 줄에 붙여넣어도 경로 숨김", endDoc.textStorage.string)
+
+        // 여러 위치에 붙여넣어도 경로가 남지 않는다: 문서 처음, 줄 가운데, 줄바꿈 없는 끝
+        for (text, caret, name) in [("첫줄\n둘째", 0, "문서 처음"), ("가나다\n", 1, "줄 가운데"), ("가나다", 3, "줄바꿈 없는 끝")] {
+            endDoc.setText(text)
+            endDoc.select(NSRange(location: caret, length: 0))
+            let pb3 = NSPasteboard(name: NSPasteboard.Name("notepadplus-selftest-\(UUID().uuidString)"))
+            pb3.clearContents()
+            pb3.writeObjects([picture])
+            _ = endDoc.textView.readSelection(from: pb3, type: .tiff)
+            pb3.releaseGlobally()
+            pump(0.05)
+            elm.ensureLayout(for: endDoc.textContainer)
+            let r = ImageLinks.links(in: endDoc.nsString).first?.range ?? NSRange(location: 0, length: 0)
+            let allHidden = (r.location..<NSMaxRange(r)).allSatisfy {
+                elm.propertyForGlyph(at: elm.glyphIndexForCharacter(at: $0)) == .null
+            }
+            check(r.length > 0 && allHidden, "\(name)에 붙여넣어도 경로 숨김", endDoc.textStorage.string.debugDescription)
+        }
+
         // 줄바꿈 없는 마지막 줄의 링크는 숨기지 않는다 (이미지를 붙일 줄바꿈 글자가 없어서)
         let tailDoc = restored.makeDocument(text: "글\n\(ImageLinks.markdown(path: ipath))")
         tailDoc.select(NSRange(location: 0, length: 0))
