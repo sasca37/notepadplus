@@ -157,6 +157,7 @@ enum MainMenu {
             item($0 == 9 ? "마지막 탭" : "\($0)번째 탭", #selector(MainWindowController.selectTabByNumber(_:)), "\($0)", tag: $0)
         }))
         view.addItem(item("자동 줄 바꿈", #selector(MainWindowController.toggleWordWrap(_:))))
+        view.addItem(item("이미지 미리보기", #selector(MainWindowController.toggleImages(_:))))
         view.addItem(.separator())
         view.addItem(item("툴바", #selector(MainWindowController.toggleToolbar(_:))))
         addTop(main, "보기", view)

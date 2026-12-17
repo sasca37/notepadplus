@@ -17,6 +17,7 @@ final class Settings {
             "fontSize": 13.0,
             "wordWrap": false,
             "showWhitespace": false,
+            "showImages": true,
             "showLineNumbers": true,
             "highlightCurrentLine": true,
             "smartHighlight": true,
@@ -44,6 +45,12 @@ final class Settings {
     var wordWrap: Bool {
         get { defaults.bool(forKey: "wordWrap") }
         set { defaults.set(newValue, forKey: "wordWrap"); changed() }
+    }
+
+    /// 이미지 링크(![](…)) 줄 아래에 이미지 보여 주기
+    var showImages: Bool {
+        get { defaults.bool(forKey: "showImages") }
+        set { defaults.set(newValue, forKey: "showImages"); changed() }
     }
 
     var showWhitespace: Bool {

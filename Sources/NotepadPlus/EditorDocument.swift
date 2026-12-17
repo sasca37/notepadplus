@@ -25,6 +25,8 @@ final class EditorDocument: NSObject, NSTextStorageDelegate {
     /// 글자가 바뀔 때마다 증가 (문법 강조 결과가 최신인지 확인용)
     private(set) var editVersion = 0
     var pendingScrollCharIndex: Int?
+    /// 아직 저장 안 한 문서에 붙여넣은 이미지를 두는 곳 (세션 폴더/images)
+    var sessionImagesDirectory: URL?
     var smartHighlightRange: NSRange?
 
     let undoManager = UndoManager()
@@ -59,6 +61,7 @@ final class EditorDocument: NSObject, NSTextStorageDelegate {
         configureScrollView()
         textView.editorDocument = self
         ruler.document = self
+        layoutManager.imageBaseURL = { [weak self] in self?.fileURL?.deletingLastPathComponent() }
         setText(text)
     }
 
@@ -234,6 +237,11 @@ final class EditorDocument: NSObject, NSTextStorageDelegate {
             layoutManager.invalidateLayout(forCharacterRange: fullRange, actualCharacterRange: nil)
         }
 
+        if layoutManager.showImages != settings.showImages {
+            layoutManager.showImages = settings.showImages
+            layoutManager.invalidateLayout(forCharacterRange: fullRange, actualCharacterRange: nil)
+            textView.needsDisplay = true
+        }
         if layoutManager.showInvisibles != settings.showWhitespace {
             layoutManager.showInvisibles = settings.showWhitespace
             layoutManager.invalidateDisplay(forCharacterRange: fullRange)

@@ -315,3 +315,68 @@ import Testing
         #expect(Date().timeIntervalSince(start) < 3)
     }
 }
+
+// MARK: - 이미지 링크
+
+@Suite struct ImageLinkTests {
+    @Test func parsesLinks() {
+        let s = "앞 ![](images/a.png) 뒤\n![캡처](<My Folder/b c.png>)\n그냥 [링크](x.png)" as NSString
+        let links = ImageLinks.links(in: s)
+        #expect(links.map(\.path) == ["images/a.png", "My Folder/b c.png"])
+        #expect(s.substring(with: links[1].pathRange) == "<My Folder/b c.png>")
+    }
+
+    @Test func markdownWrapsPathsWithSpaces() {
+        #expect(ImageLinks.markdown(path: "images/a.png") == "![](images/a.png)")
+        #expect(ImageLinks.markdown(path: "/Users/x/Application Support/a.png") == "![](</Users/x/Application Support/a.png>)")
+    }
+
+    @Test func resolvesPaths() {
+        let base = URL(fileURLWithPath: "/tmp/docs")
+        #expect(ImageLinks.resolve("images/a.png", base: base)?.path == "/tmp/docs/images/a.png")
+        #expect(ImageLinks.resolve("/abs/a.png", base: base)?.path == "/abs/a.png")
+        #expect(ImageLinks.resolve("images/a%20b.png", base: base)?.path == "/tmp/docs/images/a b.png")
+        #expect(ImageLinks.resolve("https://x.com/a.png", base: base) == nil)
+        #expect(ImageLinks.resolve("a.png", base: nil) == nil)
+    }
+
+    @Test func uniqueNames() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("imglinks-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try Data([1]).write(to: dir.appendingPathComponent("a.png"))
+        #expect(ImageLinks.uniqueURL(in: dir, name: "a.png").lastPathComponent == "a-2.png")
+        #expect(ImageLinks.uniqueURL(in: dir, name: "b.png").lastPathComponent == "b.png")
+    }
+
+    /// 저장 안 한 문서의 이미지(세션 폴더)와, 다른 폴더로 "다른 이름으로 저장"할 때의 상대 경로 이미지가 따라간다
+    @Test func relocateCopiesImagesNextToDocument() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("relocate-\(UUID().uuidString)")
+        let session = root.appendingPathComponent("session/images")
+        let oldDir = root.appendingPathComponent("old")
+        let newDir = root.appendingPathComponent("new folder")
+        for d in [session, oldDir.appendingPathComponent("images"), newDir] {
+            try fm.createDirectory(at: d, withIntermediateDirectories: true)
+        }
+        defer { try? fm.removeItem(at: root) }
+        try Data([1, 2]).write(to: session.appendingPathComponent("s.png"))
+        try Data([3, 4]).write(to: oldDir.appendingPathComponent("images/r.png"))
+
+        let text = """
+        \(ImageLinks.markdown(path: session.appendingPathComponent("s.png").path))
+        ![](images/r.png)
+        ![](images/missing.png)
+        ![](https://example.com/x.png)
+        """ as NSString
+        let reps = ImageLinks.relocate(text: text, oldBase: oldDir, newBase: newDir, sessionImages: session)
+        #expect(reps.count == 1)   // 상대 경로는 글자가 그대로(images/r.png)라 파일만 복사
+        #expect(reps.first?.text == "images/s.png")
+        #expect(fm.fileExists(atPath: newDir.appendingPathComponent("images/s.png").path))
+        #expect(fm.fileExists(atPath: newDir.appendingPathComponent("images/r.png").path))
+
+        // 같은 폴더에 다시 저장하면 할 일이 없다
+        let again = ImageLinks.relocate(text: "![](images/r.png)" as NSString, oldBase: newDir, newBase: newDir, sessionImages: session)
+        #expect(again.isEmpty)
+    }
+}

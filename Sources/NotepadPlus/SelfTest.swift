@@ -180,7 +180,85 @@ enum SelfTest {
         restored.checkExternalChange(rf)
         check(rf.textStorage.string == "다른 프로그램이 바꿈\n", "바깥 변경 자동 반영", rf.textStorage.string.debugDescription)
 
+        // 10. 이미지 붙여넣기 → 이미지 파일 저장 + 링크 줄 + 줄 아래 이미지 공간 → 저장하면 문서 옆으로 복사
+        restored.newDocument(nil)
+        let idoc = restored.activeDocument!
+        idoc.setText("위\n아래")
+        idoc.select(NSRange(location: 1, length: 0))
+        let picture = NSImage(size: NSSize(width: 200, height: 120), flipped: false) { r in
+            NSColor.systemBlue.setFill()
+            r.fill()
+            return true
+        }
+        let pb = NSPasteboard(name: NSPasteboard.Name("notepadplus-selftest-\(UUID().uuidString)"))
+        pb.clearContents()
+        pb.writeObjects([picture])
+        check(idoc.textView.readSelection(from: pb, type: .tiff), "이미지 붙여넣기")
+        pb.releaseGlobally()
+        let itext = idoc.textStorage.string
+        let ilinks = ImageLinks.links(in: idoc.nsString)
+        check(ilinks.count == 1 && itext.hasPrefix("위\n![](") && itext.hasSuffix(")\n아래"), "이미지 링크를 따로 한 줄로 넣음", itext)
+        let ipath = ilinks.first?.path ?? ""
+        check(FileManager.default.fileExists(atPath: ipath) && ipath.hasPrefix(store.directory.path),
+              "저장 안 한 문서의 이미지는 세션 폴더에", ipath)
+        let ilm = idoc.layoutManager
+        ilm.ensureLayout(for: idoc.textContainer)
+        let ifrag = ilm.lineFragmentRect(forGlyphAt: ilm.glyphIndexForCharacter(at: ilinks.first?.range.location ?? 0),
+                                         effectiveRange: nil)
+        check(ifrag.height >= ilm.fixedLineHeight + 120, "링크 줄 아래 이미지 높이만큼 공간", "\(ifrag.height)")
+        let nextFrag = ilm.lineFragmentRect(forGlyphAt: ilm.glyphIndexForCharacter(at: idoc.length - 1), effectiveRange: nil)
+        check(nextFrag.height == ilm.fixedLineHeight, "다른 줄 높이는 그대로", "\(nextFrag.height)")
+        let hit = ilm.inlineImage(at: NSPoint(x: ifrag.minX + 40, y: ifrag.minY + ilm.fixedLineHeight + 30))
+        check(hit?.image != nil, "이미지 위치 찾기 (더블클릭으로 열기)")
+        idoc.undoManager.undo()
+        check(idoc.textStorage.string == "위\n아래", "이미지 붙여넣기 되돌리기", idoc.textStorage.string)
+        idoc.undoManager.redo()
+        let saveDir = dir.appendingPathComponent("저장 폴더")
+        try? FileManager.default.createDirectory(at: saveDir, withIntermediateDirectories: true)
+        check(restored.save(idoc, to: saveDir.appendingPathComponent("메모.txt")), "이미지 있는 문서 저장")
+        let savedLink = ImageLinks.links(in: idoc.nsString).first?.path ?? ""
+        check(savedLink.hasPrefix("images/image-") && FileManager.default.fileExists(atPath: saveDir.appendingPathComponent(savedLink).path),
+              "저장하면 이미지를 문서 옆 images/ 로 복사하고 상대 경로로", savedLink)
+        let savedText = (try? String(contentsOf: saveDir.appendingPathComponent("메모.txt"), encoding: .utf8)) ?? ""
+        check(savedText == "위\n![](\(savedLink))\n아래", "파일에는 텍스트(링크)만 저장", savedText)
+        ilm.ensureLayout(for: idoc.textContainer)
+        let afterSave = ilm.lineFragmentRect(forGlyphAt: ilm.glyphIndexForCharacter(at: 3), effectiveRange: nil)
+        check(afterSave.height >= ilm.fixedLineHeight + 120, "저장 후에도 이미지 표시", "\(afterSave.height)")
+
+        // 이미지 줄 바로 다음 줄에서 한글 조합 (조합 중에도 이미지 공간 유지)
+        let afterImage = (idoc.nsString.range(of: "\n아래")).location + 1
+        idoc.select(NSRange(location: afterImage, length: 0))
+        compose(idoc.textView, ["ㅎ", "하", "한"])
+        ilm.ensureLayout(for: idoc.textContainer)
+        let duringCompose = ilm.lineFragmentRect(forGlyphAt: ilm.glyphIndexForCharacter(at: 3), effectiveRange: nil)
+        idoc.textView.insertText("한", replacementRange: none)
+        check(idoc.textStorage.string.hasSuffix(")\n한아래") && duringCompose.height >= ilm.fixedLineHeight + 120,
+              "이미지 아래 줄에서 한글 조합", idoc.textStorage.string)
+        let caretRect = idoc.textView.firstRect(forCharacterRange: NSRange(location: 3, length: 0), actualRange: nil)
+        check(caretRect.height <= ilm.fixedLineHeight + 0.5, "이미지 줄의 입력기 위치는 글자 높이", "\(caretRect)")
+
         print(failures == 0 ? "\n모든 점검 통과" : "\n실패 \(failures)개")
         return failures == 0 ? 0 : 1
+    }
+
+    /// 개발용 화면 확인: 파일을 화면 밖 창에 열고 창 내용을 PNG로 저장한다.
+    static func render(file: URL, to output: URL) -> Int32 {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("notepadplus-render-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let c = MainWindowController(store: SessionStore(directory: dir))
+        c.restoreSession()
+        c.window?.setFrame(NSRect(x: -5000, y: -5000, width: 1000, height: 760), display: false)
+        c.open(urls: [file])
+        if let doc = c.activeDocument, let link = ImageLinks.links(in: doc.nsString).first {
+            doc.select(NSRange(location: NSMaxRange(link.range), length: 0))
+        }
+        pump(0.8)
+        guard let view = c.window?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return 1 }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]), (try? png.write(to: output)) != nil else { return 1 }
+        print(output.path)
+        return 0
     }
 }

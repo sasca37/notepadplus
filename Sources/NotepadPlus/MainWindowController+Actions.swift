@@ -243,6 +243,10 @@ extension MainWindowController {
         Settings.shared.showWhitespace.toggle()
     }
 
+    @objc func toggleImages(_ sender: Any?) {
+        Settings.shared.showImages.toggle()
+    }
+
     @objc func toggleLineNumbers(_ sender: Any?) {
         Settings.shared.showLineNumbers.toggle()
     }
@@ -445,6 +449,7 @@ extension MainWindowController {
         switch item.action {
         case #selector(toggleWordWrap(_:)): item.state = s.wordWrap ? .on : .off
         case #selector(toggleWhitespace(_:)): item.state = s.showWhitespace ? .on : .off
+        case #selector(toggleImages(_:)): item.state = s.showImages ? .on : .off
         case #selector(toggleLineNumbers(_:)): item.state = s.showLineNumbers ? .on : .off
         case #selector(toggleCurrentLineHighlight(_:)): item.state = s.highlightCurrentLine ? .on : .off
         case #selector(toggleSmartHighlight(_:)): item.state = s.smartHighlight ? .on : .off

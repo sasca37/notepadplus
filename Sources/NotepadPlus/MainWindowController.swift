@@ -233,6 +233,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     func makeDocument(id: UUID = UUID(), text: String) -> EditorDocument {
         let doc = EditorDocument(id: id, text: text)
+        doc.sessionImagesDirectory = store.directory.appendingPathComponent("images", isDirectory: true)
         doc.textView.delegate = self
         doc.textView.onOpenFiles = { [weak self] urls in self?.open(urls: urls) }
         doc.onScroll = { [weak self, weak doc] in
@@ -443,9 +444,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     // MARK: - 저장
 
     @discardableResult
-    func save(_ doc: EditorDocument, saveAs: Bool = false) -> Bool {
-        var url = doc.fileURL
-        if url == nil || saveAs {
+    func save(_ doc: EditorDocument, saveAs: Bool = false, to explicitURL: URL? = nil) -> Bool {
+        var url = explicitURL ?? doc.fileURL
+        if explicitURL == nil, url == nil || saveAs {
             let panel = NSSavePanel()
             panel.canCreateDirectories = true
             panel.isExtensionHidden = false
@@ -460,6 +461,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         guard let target = url else { return false }
 
         doc.textView.commitComposition()
+        // 이미지가 새 문서 위치에서도 보이도록 문서 옆 images/ 로 복사하고 링크를 상대 경로로 고친다
+        let replacements = ImageLinks.relocate(text: doc.nsString, oldBase: doc.fileURL?.deletingLastPathComponent(),
+                                               newBase: target.deletingLastPathComponent(),
+                                               sessionImages: store.directory.appendingPathComponent("images", isDirectory: true))
+        doc.textView.apply(replacements: replacements, actionName: "이미지 위치 정리")
         let data: Data
         do {
             data = try TextFileCodec.encode(doc.textStorage.string, encoding: doc.encoding, lineEnding: doc.lineEnding)
@@ -483,6 +489,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
         let renamed = doc.fileURL != target
         doc.fileURL = target
+        if renamed { doc.layoutManager.invalidateInlineImages() }
         doc.untitledName = nil
         doc.isDirty = false
         doc.needsBackup = false

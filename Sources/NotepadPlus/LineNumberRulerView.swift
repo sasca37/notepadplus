@@ -80,7 +80,10 @@ final class LineNumberRulerView: NSRulerView {
             let label = "\(line + 1)" as NSString
             let attrs = line == caretLine ? current : normal
             let width = label.size(withAttributes: attrs).width
-            label.draw(at: NSPoint(x: rightEdge - width, y: y + (fragment.height - labelHeight) / 2), withAttributes: attrs)
+            // 이미지가 붙은 줄은 조각이 길쭉하므로 글자 줄 높이 기준으로 가운데
+            let fixed = doc.layoutManager.fixedLineHeight
+            let textHeight = fixed > 0 ? min(fragment.height, fixed) : fragment.height
+            label.draw(at: NSPoint(x: rightEdge - width, y: y + (textHeight - labelHeight) / 2), withAttributes: attrs)
             line += 1
         }
     }
