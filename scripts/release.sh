@@ -40,7 +40,11 @@ gh repo clone "$TAP_REPO" "$TAP_DIR" -- --quiet
 mkdir -p "$TAP_DIR/Casks"
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@SHA256@/$SHA/g" -e "s#@REPO@#$REPO#g" \
   packaging/notepadplus.rb.template > "$TAP_DIR/Casks/notepadplus.rb"
-git -C "$TAP_DIR" add Casks/notepadplus.rb
+if ! grep -q "notepadplus" "$TAP_DIR/README.md" 2>/dev/null; then
+  printf '\n[NotepadPlus](https://github.com/%s) — Notepad++ 스타일 편집기 (한글 입력, 탭 복원)\n\n```\nbrew install --cask %s/tap/notepadplus\n```\n' \
+    "$REPO" "$OWNER" >> "$TAP_DIR/README.md"
+fi
+git -C "$TAP_DIR" add Casks/notepadplus.rb README.md
 git -C "$TAP_DIR" commit --quiet -m "notepadplus $VERSION"
 git -C "$TAP_DIR" push --quiet origin HEAD
 

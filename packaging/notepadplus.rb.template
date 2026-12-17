@@ -7,7 +7,12 @@ cask "notepadplus" do
   desc "Notepad++ style text editor with working Korean input and session restore"
   homepage "https://github.com/@REPO@"
 
-  depends_on macos: ">= :ventura"
+  livecheck do
+    url :url
+    strategy :github_latest
+  end
+
+  depends_on macos: :ventura
 
   app "NotepadPlus.app"
 
