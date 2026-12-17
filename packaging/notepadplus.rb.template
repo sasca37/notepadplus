@@ -1,0 +1,25 @@
+cask "notepadplus" do
+  version "@VERSION@"
+  sha256 "@SHA256@"
+
+  url "https://github.com/@REPO@/releases/download/v#{version}/NotepadPlus-#{version}.zip"
+  name "NotepadPlus"
+  desc "Notepad++ style text editor with working Korean input and session restore"
+  homepage "https://github.com/@REPO@"
+
+  depends_on macos: ">= :ventura"
+
+  app "NotepadPlus.app"
+
+  # 애플 공증(유료 개발자 계정)을 받지 않은 앱이라, 내려받은 표시(격리 속성)를 지워야 첫 실행 때 막히지 않는다.
+  postflight do
+    system_command "/usr/bin/xattr",
+                   args: ["-dr", "com.apple.quarantine", "#{appdir}/NotepadPlus.app"],
+                   sudo: false
+  end
+
+  zap trash: [
+    "~/Library/Application Support/NotepadPlus",
+    "~/Library/Preferences/local.notepadplus.editor.plist",
+  ]
+end
