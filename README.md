@@ -13,6 +13,7 @@
 ## 설치 (Homebrew)
 
 ```bash
+brew trust --cask sasca37/tap/notepadplus     # 처음 한 번 (Homebrew 7부터 외부 탭은 신뢰 등록 필요)
 brew install --cask sasca37/tap/notepadplus   # 설치
 brew upgrade --cask notepadplus               # 새 버전으로 업데이트
 brew uninstall --cask notepadplus             # 삭제 (열린 탭 기록은 남음, 완전 삭제는 --zap)

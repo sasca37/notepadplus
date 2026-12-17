@@ -31,7 +31,7 @@ git push origin main
 git tag -a "$TAG" -m "NotepadPlus $VERSION"
 git push origin "$TAG"
 gh release create "$TAG" "$ZIP" --repo "$REPO" --title "NotepadPlus $VERSION" \
-  --notes "설치: \`brew install --cask $OWNER/tap/notepadplus\`  /  업데이트: \`brew upgrade --cask notepadplus\`"
+  --notes "설치: \`brew trust --cask $OWNER/tap/notepadplus && brew install --cask $OWNER/tap/notepadplus\`  /  업데이트: \`brew upgrade --cask notepadplus\`"
 
 echo "▶ brew 탭 갱신 ($TAP_REPO)"
 TAP_DIR="build/homebrew-tap"
@@ -41,8 +41,8 @@ mkdir -p "$TAP_DIR/Casks"
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@SHA256@/$SHA/g" -e "s#@REPO@#$REPO#g" \
   packaging/notepadplus.rb.template > "$TAP_DIR/Casks/notepadplus.rb"
 if ! grep -q "notepadplus" "$TAP_DIR/README.md" 2>/dev/null; then
-  printf '\n[NotepadPlus](https://github.com/%s) — Notepad++ 스타일 편집기 (한글 입력, 탭 복원)\n\n```\nbrew install --cask %s/tap/notepadplus\n```\n' \
-    "$REPO" "$OWNER" >> "$TAP_DIR/README.md"
+  printf '\n[NotepadPlus](https://github.com/%s) — Notepad++ 스타일 편집기 (한글 입력, 탭 복원)\n\n```\nbrew trust --cask %s/tap/notepadplus\nbrew install --cask %s/tap/notepadplus\n```\n' \
+    "$REPO" "$OWNER" "$OWNER" >> "$TAP_DIR/README.md"
 fi
 git -C "$TAP_DIR" add Casks/notepadplus.rb README.md
 git -C "$TAP_DIR" commit --quiet -m "notepadplus $VERSION"
